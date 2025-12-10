@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>飞行射击大战</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; }
+  canvas { display:block; background: linear-gradient(#001, #004); }
+  #info { position:absolute; top:10px; left:10px; color:#fff; font-family:monospace; font-size:14px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="info">分数:0 | 血量:3</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let w=canvas.width=window.innerWidth;
+let h=canvas.height=window.innerHeight;
+window.addEventListener('resize',()=>{ w=canvas.width=window.innerWidth; h=canvas.height=window.innerHeight; });
+
+const info = document.getElementById('info');
+
+let score=0;
+let lives=3;
+let bullets=[], enemies=[], particles=[], powerups=[];
+let keys={};
+
+class Player{
+  constructor(){
+    this.x=w/2; this.y=h-80;
+    this.w=40; this.h=40;
+    this.speed=6; this.fireRate=300; this.lastFire=0;
+    this.weaponLevel=1;
+  }
+  move(){
+    if(keys['ArrowLeft'] || keys['a']) this.x -= this.speed;
+    if(keys['ArrowRight'] || keys['d']) this.x += this.speed;
+    if(keys['ArrowUp'] || keys['w']) this.y -= this.speed;
+    if(keys['ArrowDown'] || keys['s']) this.y += this.speed;
+    this.x = Math.max(20, Math.min(w-20, this.x));
+    this.y = Math.max(20, Math.min(h-20, this.y));
+  }
+  fire(ts){
+    if(ts - this.lastFire < this.fireRate) return;
+    this.lastFire = ts;
+    if(this.weaponLevel===1){
+      bullets.push(new Bullet(this.x,this.y-20,0,-10));
+    } else if(this.weaponLevel===2){
+      bullets.push(new Bullet(this.x-10,this.y-20,-2,-10));
+      bullets.push(new Bullet(this.x+10,this.y-20,2,-10));
+    } else if(this.weaponLevel>=3){
+      bullets.push(new Bullet(this.x-15,this.y-20,-3,-10));
+      bullets.push(new Bullet(this.x,this.y-20,0,-10));
+      bullets.push(new Bullet(this.x+15,this.y-20,3,-10));
+    }
+  }
+  draw(){
+    ctx.fillStyle='#0ff';
+    ctx.beginPath();
+    ctx.moveTo(this.x, this.y-20);
+    ctx.lineTo(this.x-15, this.y+15);
+    ctx.lineTo(this.x+15, this.y+15);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+class Bullet{
+  constructor(x,y,vx,vy){
+    this.x=x; this.y=y; this.vx=vx; this.vy=vy; this.r=5;
+  }
+  update(){ this.x+=this.vx; this.y+=this.vy; }
+  draw(){ ctx.fillStyle='#ff0'; ctx.beginPath(); ctx.arc(this.x,this.y,this.r,0,2*Math.PI); ctx.fill(); }
+}
+
+class Enemy{
+  constructor(){
+    this.x=Math.random()*(w-60)+30;
+    this.y=-40;
+    this.w=40; this.h=40;
+    this.vy=1+Math.random()*2;
+    this.hp=1+Math.floor(Math.random()*3);
+  }
+  update(){ this.y += this.vy; }
+  draw(){ ctx.fillStyle='#f00'; ctx.fillRect(this.x-this.w/2,this.y-this.h/2,this.w,this.h); }
+}
+
+class Particle{
+  constructor(x,y,vx,vy,life,color){
+    this.x=x; this.y=y; this.vx=vx; this.vy=vy; this.life=life; this.color=color;
+  }
+  update(){ this.x+=this.vx; this.y+=this.vy; this.life--; }
+  draw(){ ctx.fillStyle=this.color; ctx.fillRect(this.x,this.y,2,2); }
+}
+
+class Powerup{
+  constructor(x,y,type){
+    this.x=x; this.y=y; this.type=type; this.vy=2; this.r=10;
+  }
+  update(){ this.y+=this.vy; }
+  draw(){ ctx.fillStyle=this.type==='life'?'#0f0':'#ff0'; ctx.beginPath(); ctx.arc(this.x,this.y,this.r,0,2*Math.PI); ctx.fill(); }
+}
+
+const player = new Player();
+
+let lastEnemy=0;
+
+function rectColl(a,b){
+  return !(a.x+a.w/2 < b.x-b.w/2 || a.x-a.w/2 > b.x+b.w/2 || a.y+a.h/2 < b.y-b.h/2 || a.y-a.h/2 > b.y+b.h/2);
+}
+
+function gameLoop(ts){
+  ctx.clearRect(0,0,w,h);
+  player.move();
+  player.fire(ts);
+  player.draw();
+
+  // spawn enemies
+  if(ts - lastEnemy > 1000){
+    enemies.push(new Enemy());
+    lastEnemy = ts;
+  }
+
+  // update bullets
+  for(let i=bullets.length-1;i>=0;i--){
+    bullets[i].update();
+    bullets[i].draw();
+    if(bullets[i].y < -10) bullets.splice(i,1);
+  }
+
+  // update enemies
+  for(let i=enemies.length-1;i>=0;i--){
+    const e=enemies[i];
+    e.update();
+    e.draw();
+
+    // collision with bullets
+    for(let j=bullets.length-1;j>=0;j--){
+      const b=bullets[j];
+      if(rectColl({x:e.x,y:e.y,w:e.w,h:e.h},{x:b.x,y:b.y,w:b.r*2,h:b.r*2})){
+        e.hp--;
+        bullets.splice(j,1);
+        // particles
+        for(let k=0;k<5;k++) particles.push(new Particle(b.x,b.y,(Math.random()-0.5)*4,(Math.random()-0.5)*4,20,'#ff0'));
+        if(e.hp<=0){
+          score+=10;
+          // drop powerup 10%概率
+          if(Math.random()<0.1) powerups.push(new Powerup(e.x,e.y,Math.random()<0.5?'life':'weapon'));
+          enemies.splice(i,1);
+        }
+        break;
+      }
+    }
+
+    // collision with player
+    if(rectColl({x:e.x,y:e.y,w:e.w,h:e.h},{x:player.x,y:player.y,w:player.w,h:player.h})){
+      enemies.splice(i,1);
+      lives--;
+      if(lives<=0){
+        alert('游戏结束! 得分:'+score);
+        score=0; lives=3; bullets=[]; enemies=[]; powerups=[]; player.weaponLevel=1;
+      }
+    }
+
+    if(e.y>h+50) enemies.splice(i,1);
+  }
+
+  // update particles
+  for(let i=particles.length-1;i>=0;i--){
+    particles[i].update();
+    particles[i].draw();
+    if(particles[i].life<=0) particles.splice(i,1);
+  }
+
+  // update powerups
+  for(let i=powerups.length-1;i>=0;i--){
+    const p = powerups[i];
+    p.update();
+    p.draw();
+    if(Math.abs(p.x-player.x)<20 && Math.abs(p.y-player.y)<20){
+      if(p.type==='life') lives=Math.min(lives+1,5);
+      if(p.type==='weapon') player.weaponLevel=Math.min(player.weaponLevel+1,3);
+      powerups.splice(i,1);
+    }
+    if(p.y>h+20) powerups.splice(i,1);
+  }
+
+  info.textContent = `分数:${score} | 血量:${lives} | 武器:${player.weaponLevel}`;
+  requestAnimationFrame(gameLoop);
+}
+
+requestAnimationFrame(gameLoop);
+
+window.addEventListener('keydown',e=>{ keys[e.key]=true; });
+window.addEventListener('keyup',e=>{ keys[e.key]=false; });
+
+canvas.addEventListener('pointermove', e=>{ player.x=e.clientX; player.y=e.clientY; });
+
+</script>
+</body>
+</html>
